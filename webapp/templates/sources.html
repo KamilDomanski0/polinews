@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Źródła — PoliNews{% endblock %}
+
+{% block content %}
+<div class="container">
+    <h1 class="page-heading">Źródła newsów</h1>
+    <p class="page-sub">Statystyki stronniczości poszczególnych mediów na podstawie przeanalizowanych artykułów.</p>
+
+    <div class="sources-table-wrap">
+        <table class="sources-table">
+            <thead>
+                <tr>
+                    <th>Źródło</th>
+                    <th>Bias wstępny</th>
+                    <th>Artykuły</th>
+                    <th>Przeanalizowane</th>
+                    <th>Avg. emocjonalność</th>
+                    <th>Avg. manipulacja</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for source, count, analyzed, avg_emo, avg_manip in sources %}
+                <tr>
+                    <td>
+                        <a href="/?source_id={{ source.id }}" class="source-link" style="color: {{ source.color_hex }};">
+                            {{ source.name }}
+                        </a>
+                    </td>
+                    <td>
+                        <div class="table-bias-wrap">
+                            <div class="table-mini-spectrum">
+                                <div class="mini-dot"
+                                     style="left: calc({{ ((source.political_bias + 5) / 10 * 100) }}% - 5px); background: {{ source.color_hex }};"></div>
+                            </div>
+                            <span style="color: {{ source.color_hex }}; font-size: 0.85rem;">
+                                {{ bias_label_pl(source.political_bias) }}
+                            </span>
+                        </div>
+                    </td>
+                    <td class="text-center">{{ count or 0 }}</td>
+                    <td class="text-center">{{ analyzed or 0 }}</td>
+                    <td>
+                        {% if avg_emo %}
+                        <div class="table-bar-wrap">
+                            <div class="table-bar" style="width: {{ (avg_emo * 100)|int }}%; background: #e67e22;"></div>
+                            <span>{{ (avg_emo * 100)|int }}%</span>
+                        </div>
+                        {% else %}—{% endif %}
+                    </td>
+                    <td>
+                        {% if avg_manip %}
+                        <div class="table-bar-wrap">
+                            <div class="table-bar" style="width: {{ (avg_manip * 100)|int }}%; background: #c0392b;"></div>
+                            <span>{{ (avg_manip * 100)|int }}%</span>
+                        </div>
+                        {% else %}—{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <p class="sources-note">
+        Wartości bias wstępnego są predefiniowane na podstawie znanych charakterystyk redakcyjnych mediów.
+        Wartości emocjonalności i manipulacji są obliczane dynamicznie przez model Claude AI.
+    </p>
+</div>
+{% endblock %}

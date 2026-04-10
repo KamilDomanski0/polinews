@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}{{ article.title }} — PoliNews{% endblock %}
+
+{% block content %}
+<div class="container container-narrow">
+
+    <a href="/" class="back-link">← Powrót do listy</a>
+
+    <!-- Nagłówek artykułu -->
+    <article class="article-detail">
+        <div class="article-header">
+            <div class="article-meta-top">
+                <span class="source-badge-lg" style="border-color: {{ source.color_hex }}; color: {{ source.color_hex }};">
+                    {{ source.name }}
+                </span>
+                {% if article.published_at %}
+                <span class="article-date">{{ article.published_at.strftime('%d %B %Y, %H:%M') }}</span>
+                {% endif %}
+                {% if article.author %}
+                <span class="article-author">{{ article.author }}</span>
+                {% endif %}
+            </div>
+
+            <h1 class="article-title">{{ article.title }}</h1>
+
+            {% if article.description %}
+            <p class="article-desc">{{ article.description }}</p>
+            {% endif %}
+
+            <a href="{{ article.url }}" target="_blank" rel="noopener" class="btn-original">
+                Czytaj oryginał →
+            </a>
+        </div>
+
+        {% if article.image_url %}
+        <img src="{{ article.image_url }}" alt="" class="article-image" onerror="this.style.display='none'">
+        {% endif %}
+
+        <!-- Panel analizy -->
+        {% if analysis %}
+        <div class="analysis-panel">
+            <h2 class="analysis-title">Analiza stronniczości</h2>
+
+            <!-- Główny wskaźnik polityczny -->
+            <div class="political-meter">
+                <div class="pm-labels">
+                    <span>Skrajna lewica</span>
+                    <span>Centrum</span>
+                    <span>Skrajna prawica</span>
+                </div>
+                <div class="pm-bar">
+                    <div class="pm-gradient"></div>
+                    <div class="pm-marker"
+                         style="left: calc({{ ((analysis.political_score + 5) / 10 * 100) }}% - 10px);"
+                         title="{{ bias_label_pl(analysis.political_score) }}">
+                    </div>
+                </div>
+                <div class="pm-value" style="color: {{ bias_color(analysis.political_score) }};">
+                    {{ bias_label_pl(analysis.political_score) }}
+                    ({{ analysis.political_score }})
+                </div>
+            </div>
+
+            <!-- Paski wskaźników -->
+            <div class="score-bars">
+                <div class="score-row">
+                    <span class="score-label">Emocjonalność</span>
+                    <div class="score-bar-wrap">
+                        <div class="score-bar" style="width: {{ (analysis.emotional_score * 100)|int }}%; background: #e67e22;"></div>
+                    </div>
+                    <span class="score-value">{{ (analysis.emotional_score * 100)|int }}%</span>
+                </div>
+                <div class="score-row">
+                    <span class="score-label">Manipulacja</span>
+                    <div class="score-bar-wrap">
+                        <div class="score-bar" style="width: {{ (analysis.manipulation_score * 100)|int }}%; background: #c0392b;"></div>
+                    </div>
+                    <span class="score-value">{{ (analysis.manipulation_score * 100)|int }}%</span>
+                </div>
+                <div class="score-row">
+                    <span class="score-label">Obiektywność</span>
+                    <div class="score-bar-wrap">
+                        <div class="score-bar" style="width: {{ (analysis.objectivity_score * 100)|int }}%; background: #27ae60;"></div>
+                    </div>
+                    <span class="score-value">{{ (analysis.objectivity_score * 100)|int }}%</span>
+                </div>
+            </div>
+
+            <!-- Sentyment -->
+            {% if analysis.sentiment %}
+            <div class="sentiment-row">
+                Sentyment:
+                <span class="badge badge-sentiment-{{ analysis.sentiment }} badge-lg">
+                    {% if analysis.sentiment == 'positive' %}✓ Pozytywny
+                    {% elif analysis.sentiment == 'negative' %}✗ Negatywny
+                    {% else %}○ Neutralny{% endif %}
+                </span>
+            </div>
+            {% endif %}
+
+            <!-- Wykryte techniki -->
+            {% if analysis.detected_techniques %}
+            <div class="techniques-section">
+                <h3>Wykryte techniki manipulacji</h3>
+                <div class="technique-tags">
+                    {% for t in analysis.detected_techniques %}
+                    <span class="badge badge-tech badge-lg">{{ t|replace('_', ' ') }}</span>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            <!-- Naładowane słowa -->
+            {% if analysis.emotional_words %}
+            <div class="words-section">
+                <h3>Naładowane emocjonalnie słowa</h3>
+                <div class="word-tags">
+                    {% for word in analysis.emotional_words %}
+                    <span class="word-tag">{{ word }}</span>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            <!-- Uzasadnienie AI -->
+            {% if analysis.ai_explanation %}
+            <div class="ai-explanation">
+                <h3>Uzasadnienie analizy (Claude AI)</h3>
+                <p>{{ analysis.ai_explanation }}</p>
+            </div>
+            {% endif %}
+        </div>
+
+        {% else %}
+        <div class="analysis-panel analysis-pending">
+            <p>⏳ Ten artykuł oczekuje na analizę AI.</p>
+            <p>Uruchom workflow <strong>Bias Analyzer</strong> w n8n, aby przetworzyć artykuły.</p>
+        </div>
+        {% endif %}
+
+        <!-- Info o źródle -->
+        <div class="source-info">
+            <h3>O źródle: {{ source.name }}</h3>
+            <div class="source-bias-line">
+                Wstępny bias źródła:
+                <span style="color: {{ source.color_hex }}; font-weight: 600;">
+                    {{ bias_label_pl(source.political_bias) }} ({{ source.political_bias }})
+                </span>
+            </div>
+            <a href="/sources" class="link-sources">Zobacz statystyki wszystkich źródeł →</a>
+        </div>
+    </article>
+
+</div>
+{% endblock %}

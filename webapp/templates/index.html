@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}PoliNews — Agregator Newsów{% endblock %}
+
+{% block content %}
+<div class="container">
+
+    <!-- Spectrum Bar -->
+    <section class="spectrum-section">
+        <h2 class="spectrum-title">Spektrum Polityczne Źródeł</h2>
+        <div class="spectrum-bar-wrap">
+            <div class="spectrum-labels">
+                <span>Skrajna lewica</span>
+                <span>Lewica</span>
+                <span>Centrum</span>
+                <span>Prawica</span>
+                <span>Skrajna prawica</span>
+            </div>
+            <div class="spectrum-bar">
+                {% for source in sources %}
+                <div class="spectrum-dot"
+                     style="left: calc({{ ((source.political_bias + 5) / 10 * 100) }}% - 8px); background: {{ source.color_hex }};"
+                     title="{{ source.name }} ({{ source.political_bias }})">
+                    <span class="spectrum-dot-label">{{ source.name }}</span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </section>
+
+    <!-- Filtry -->
+    <section class="filters-section">
+        <form method="get" action="/" class="filters-form" id="filtersForm">
+            <div class="filter-group">
+                <label>Zakres bias</label>
+                <div class="range-wrap">
+                    <input type="range" name="bias_min" min="-5" max="5" step="0.5"
+                           value="{{ filters.bias_min }}" id="biasMin" oninput="updateBiasLabel()">
+                    <input type="range" name="bias_max" min="-5" max="5" step="0.5"
+                           value="{{ filters.bias_max }}" id="biasMax" oninput="updateBiasLabel()">
+                    <span id="biasLabel">{{ filters.bias_min }} — {{ filters.bias_max }}</span>
+                </div>
+            </div>
+
+            <div class="filter-group">
+                <label>Źródło</label>
+                <select name="source_id">
+                    <option value="">Wszystkie</option>
+                    {% for source in sources %}
+                    <option value="{{ source.id }}"
+                        {% if filters.source_id == source.id %}selected{% endif %}>
+                        {{ source.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="filter-group">
+                <label>Sentyment</label>
+                <select name="sentiment">
+                    <option value="">Wszystkie</option>
+                    <option value="positive" {% if filters.sentiment == 'positive' %}selected{% endif %}>Pozytywny</option>
+                    <option value="neutral"  {% if filters.sentiment == 'neutral'  %}selected{% endif %}>Neutralny</option>
+                    <option value="negative" {% if filters.sentiment == 'negative' %}selected{% endif %}>Negatywny</option>
+                </select>
+            </div>
+
+            <div class="filter-group">
+                <label>Technika manipulacji</label>
+                <select name="technique">
+                    <option value="">Wszystkie</option>
+                    <option value="loaded_language"     {% if filters.technique == 'loaded_language'     %}selected{% endif %}>Naładowany język</option>
+                    <option value="appeal_to_fear"      {% if filters.technique == 'appeal_to_fear'      %}selected{% endif %}>Apel do strachu</option>
+                    <option value="appeal_to_emotion"   {% if filters.technique == 'appeal_to_emotion'   %}selected{% endif %}>Apel do emocji</option>
+                    <option value="ad_hominem"          {% if filters.technique == 'ad_hominem'          %}selected{% endif %}>Atak personalny</option>
+                    <option value="whataboutism"        {% if filters.technique == 'whataboutism'        %}selected{% endif %}>Whataboutism</option>
+                    <option value="cherry_picking"      {% if filters.technique == 'cherry_picking'      %}selected{% endif %}>Selektywne fakty</option>
+                    <option value="false_dichotomy"     {% if filters.technique == 'false_dichotomy'     %}selected{% endif %}>Fałszywa dychotomia</option>
+                    <option value="straw_man"           {% if filters.technique == 'straw_man'           %}selected{% endif %}>Człowiek ze słomy</option>
+                    <option value="bandwagon"           {% if filters.technique == 'bandwagon'           %}selected{% endif %}>Argument większości</option>
+                    <option value="dog_whistle"         {% if filters.technique == 'dog_whistle'         %}selected{% endif %}>Zawoalowane odwołania</option>
+                </select>
+            </div>
+
+            <button type="submit" class="btn-filter">Filtruj</button>
+            <a href="/" class="btn-reset">Resetuj</a>
+        </form>
+    </section>
+
+    <!-- Licznik wyników -->
+    <div class="results-count">
+        Znaleziono <strong>{{ total }}</strong> artykułów
+    </div>
+
+    <!-- Lista artykułów -->
+    <section class="articles-grid">
+        {% for row in articles %}
+        {% set article = row.article %}
+        {% set source = row.source %}
+        {% set analysis = row.analysis %}
+        {% set score = analysis.political_score if analysis and analysis.political_score is not none else source.political_bias %}
+
+        <a href="/article/{{ article.id }}" class="article-card">
+            {% if article.image_url %}
+            <div class="card-image">
+                <img src="{{ article.image_url }}" alt="" loading="lazy" onerror="this.parentElement.style.display='none'">
+            </div>
+            {% endif %}
+
+            <div class="card-body">
+                <div class="card-meta">
+                    <span class="source-badge" style="border-color: {{ source.color_hex }}; color: {{ source.color_hex }};">
+                        {{ source.name }}
+                    </span>
+                    {% if article.published_at %}
+                    <span class="card-date">{{ article.published_at.strftime('%d.%m %H:%M') }}</span>
+                    {% endif %}
+                </div>
+
+                <h3 class="card-title">{{ article.title }}</h3>
+
+                {% if article.description %}
+                <p class="card-desc">{{ article.description[:150] }}{% if article.description|length > 150 %}…{% endif %}</p>
+                {% endif %}
+
+                <!-- Mini bias bar -->
+                <div class="mini-bias-wrap">
+                    <div class="mini-spectrum">
+                        <div class="mini-dot" style="left: calc({{ ((score + 5) / 10 * 100) }}% - 5px); background: {{ bias_color(score) }};"></div>
+                    </div>
+                    <span class="mini-bias-label" style="color: {{ bias_color(score) }};">
+                        {{ bias_label_pl(score) }}
+                    </span>
+                </div>
+
+                {% if analysis %}
+                <div class="card-badges">
+                    {% if analysis.emotional_score and analysis.emotional_score > 0.5 %}
+                    <span class="badge badge-emotion" title="Emocjonalność {{ (analysis.emotional_score * 100)|int }}%">
+                        🔥 {{ (analysis.emotional_score * 100)|int }}% emocji
+                    </span>
+                    {% endif %}
+                    {% if analysis.manipulation_score and analysis.manipulation_score > 0.4 %}
+                    <span class="badge badge-manip" title="Manipulacja {{ (analysis.manipulation_score * 100)|int }}%">
+                        ⚠ {{ (analysis.manipulation_score * 100)|int }}% manipulacji
+                    </span>
+                    {% endif %}
+                    {% if analysis.sentiment %}
+                    <span class="badge badge-sentiment-{{ analysis.sentiment }}">
+                        {% if analysis.sentiment == 'positive' %}+ pozytywny
+                        {% elif analysis.sentiment == 'negative' %}– negatywny
+                        {% else %}○ neutralny{% endif %}
+                    </span>
+                    {% endif %}
+                    {% if analysis.detected_techniques %}
+                    {% for t in analysis.detected_techniques[:2] %}
+                    <span class="badge badge-tech">{{ t|replace('_', ' ') }}</span>
+                    {% endfor %}
+                    {% endif %}
+                </div>
+                {% else %}
+                <div class="card-badges">
+                    <span class="badge badge-pending">⏳ oczekuje na analizę</span>
+                </div>
+                {% endif %}
+            </div>
+        </a>
+        {% else %}
+        <div class="no-results">
+            <p>Brak artykułów spełniających kryteria.</p>
+            <p>Uruchom workflow RSS Fetcher w n8n, aby pobrać artykuły.</p>
+        </div>
+        {% endfor %}
+    </section>
+
+    <!-- Paginacja -->
+    {% if total_pages > 1 %}
+    <div class="pagination">
+        {% if page > 1 %}
+        <a href="?page={{ page - 1 }}&bias_min={{ filters.bias_min }}&bias_max={{ filters.bias_max }}{% if filters.sentiment %}&sentiment={{ filters.sentiment }}{% endif %}{% if filters.source_id %}&source_id={{ filters.source_id }}{% endif %}{% if filters.technique %}&technique={{ filters.technique }}{% endif %}"
+           class="page-btn">← Poprzednia</a>
+        {% endif %}
+        <span class="page-info">Strona {{ page }} / {{ total_pages }}</span>
+        {% if page < total_pages %}
+        <a href="?page={{ page + 1 }}&bias_min={{ filters.bias_min }}&bias_max={{ filters.bias_max }}{% if filters.sentiment %}&sentiment={{ filters.sentiment }}{% endif %}{% if filters.source_id %}&source_id={{ filters.source_id }}{% endif %}{% if filters.technique %}&technique={{ filters.technique }}{% endif %}"
+           class="page-btn">Następna →</a>
+        {% endif %}
+    </div>
+    {% endif %}
+
+</div>
+{% endblock %}
