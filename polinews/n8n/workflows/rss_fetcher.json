@@ -1,0 +1,93 @@
+{
+  "id": "polinews-rss-fetcher",
+  "active": false,
+  "name": "PoliNews — RSS Fetcher",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 30 }]
+        }
+      },
+      "id": "node-trigger",
+      "name": "Trigger co 30 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lista źródeł RSS z bazy (zsynchronizowana z init.sql)\nconst sources = [\n  { source_id: 1,  name: 'OKO.press',          rss_url: 'https://oko.press/feed/' },\n  { source_id: 2,  name: 'Krytyka Polityczna',  rss_url: 'https://krytykapolityczna.pl/feed/' },\n  { source_id: 3,  name: 'Gazeta Wyborcza',     rss_url: 'https://wyborcza.pl/rss/wyborcza.xml' },\n  { source_id: 4,  name: 'TVN24',               rss_url: 'https://tvn24.pl/najnowsze.xml' },\n  { source_id: 5,  name: 'Newsweek Polska',     rss_url: 'https://www.newsweek.pl/rss.xml' },\n  { source_id: 6,  name: 'Onet',                rss_url: 'https://wiadomosci.onet.pl/.feed' },\n  { source_id: 7,  name: 'PAP',                 rss_url: 'https://www.pap.pl/rss.xml' },\n  { source_id: 8,  name: 'Rzeczpospolita',      rss_url: 'https://www.rp.pl/rss/1019307' },\n  { source_id: 9,  name: 'Wirtualna Polska',    rss_url: 'https://wiadomosci.wp.pl/rss.xml' },\n  { source_id: 10, name: 'Wprost',              rss_url: 'https://www.wprost.pl/rss' },\n  { source_id: 11, name: 'wPolityce.pl',        rss_url: 'https://wpolityce.pl/rss.xml' },\n  { source_id: 12, name: 'Do Rzeczy',           rss_url: 'https://dorzeczy.pl/rss.xml' },\n  { source_id: 13, name: 'Niezalezna.pl',       rss_url: 'https://niezalezna.pl/feed/' },\n  { source_id: 14, name: 'Fronda',              rss_url: 'https://www.fronda.pl/rss' }\n];\n\nreturn sources.map(s => ({ json: s }));"
+      },
+      "id": "node-sources",
+      "name": "Załaduj listę źródeł",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.rss_url }}",
+        "options": {
+          "timeout": 15000,
+          "response": { "response": { "responseFormat": "text" } }
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "User-Agent", "value": "Mozilla/5.0 (compatible; PoliNews/1.0)" },
+            { "name": "Accept",     "value": "application/rss+xml, application/xml, text/xml" }
+          ]
+        }
+      },
+      "id": "node-http",
+      "name": "Pobierz RSS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parsuj XML RSS/Atom i wyciągnij artykuły\nconst sourceId   = $('Załaduj listę źródeł').first().json.source_id;\nconst sourceName = $('Załaduj listę źródeł').first().json.name;\nconst xml = $input.first().json.data || '';\n\nif (!xml || $input.first().json.error) {\n  console.log(`Błąd pobierania RSS dla ${sourceName}`);\n  return [];\n}\n\n// Prosta ekstrakcja tagów XML bez zewnętrznych bibliotek\nfunction extractTags(xml, tag) {\n  const re = new RegExp(`<${tag}[^>]*>([\\\\s\\\\S]*?)<\\/${tag}>`, 'gi');\n  const matches = [];\n  let m;\n  while ((m = re.exec(xml)) !== null) matches.push(m[1].trim());\n  return matches;\n}\n\nfunction extractCDATA(str) {\n  const m = str.match(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/);\n  return m ? m[1].trim() : str.replace(/<[^>]+>/g, ' ').trim();\n}\n\nfunction extractAttr(str, attr) {\n  const m = str.match(new RegExp(`${attr}=[\"']([^\"']+)[\"']`));\n  return m ? m[1] : null;\n}\n\nfunction stripHtml(str) {\n  return str ? str.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim() : '';\n}\n\nfunction parseDate(str) {\n  if (!str) return null;\n  const d = new Date(extractCDATA(str));\n  return isNaN(d.getTime()) ? null : d.toISOString();\n}\n\n// Znajdź pozycje <item> lub <entry>\nconst itemRe = /<(?:item|entry)[^>]*>([\\s\\S]*?)<\\/(?:item|entry)>/gi;\nconst items = [];\nlet m;\nwhile ((m = itemRe.exec(xml)) !== null) items.push(m[1]);\n\nif (items.length === 0) return [];\n\nconst results = [];\nfor (const item of items.slice(0, 20)) {\n  // Tytuł\n  const titleM = item.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/);\n  const title  = titleM ? stripHtml(extractCDATA(titleM[1])) : '';\n  if (!title) continue;\n\n  // URL\n  const linkM  = item.match(/<link[^>]*>([\\s\\S]*?)<\\/link>/) || item.match(/<link[^>]*href=[\"']([^\"']+)[\"']/);\n  const url    = linkM ? (linkM[2] || extractCDATA(linkM[1])) : null;\n  if (!url || !url.startsWith('http')) continue;\n\n  // Opis\n  const descM  = item.match(/<description[^>]*>([\\s\\S]*?)<\\/description>/) ||\n                 item.match(/<summary[^>]*>([\\s\\S]*?)<\\/summary>/) ||\n                 item.match(/<content[^>]*>([\\s\\S]*?)<\\/content>/);\n  const desc   = descM ? stripHtml(extractCDATA(descM[1])).slice(0, 500) : '';\n\n  // GUID\n  const guidM  = item.match(/<guid[^>]*>([\\s\\S]*?)<\\/guid>/) || item.match(/<id[^>]*>([\\s\\S]*?)<\\/id>/);\n  const guid   = guidM ? extractCDATA(guidM[1]) : url;\n\n  // Data\n  const dateM  = item.match(/<pubDate[^>]*>([\\s\\S]*?)<\\/pubDate>/) ||\n                 item.match(/<published[^>]*>([\\s\\S]*?)<\\/published>/) ||\n                 item.match(/<updated[^>]*>([\\s\\S]*?)<\\/updated>/);\n  const pubDate = dateM ? parseDate(dateM[1]) : null;\n\n  // Autor\n  const authorM = item.match(/<author[^>]*>([\\s\\S]*?)<\\/author>/) ||\n                  item.match(/<dc:creator[^>]*>([\\s\\S]*?)<\\/dc:creator>/);\n  const author  = authorM ? stripHtml(extractCDATA(authorM[1])).slice(0, 100) : null;\n\n  // Obrazek\n  const imgM = item.match(/<media:thumbnail[^>]*url=[\"']([^\"']+)[\"']/) ||\n               item.match(/<enclosure[^>]*url=[\"']([^\"']+)[\"'][^>]*type=[\"']image/) ||\n               desc.match(/<img[^>]*src=[\"']([^\"']+)[\"']/);\n  const image_url = imgM ? imgM[1] : null;\n\n  results.push({ json: {\n    source_id:    sourceId,\n    title,\n    description:  desc,\n    url,\n    guid,\n    published_at: pubDate,\n    author,\n    image_url\n  }});\n}\n\nreturn results;"
+      },
+      "id": "node-parse",
+      "name": "Parsuj XML i wyciągnij artykuły",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO articles (source_id, title, description, url, guid, published_at, author, image_url)\nVALUES (\n  {{ $json.source_id }},\n  '{{ $json.title.replace(/'/g, \"''\") }}',\n  {{ $json.description ? `'${$json.description.replace(/'/g, \"''\")}'` : 'NULL' }},\n  '{{ $json.url }}',\n  {{ $json.guid ? `'${$json.guid.replace(/'/g, \"''\")}'` : 'NULL' }},\n  {{ $json.published_at ? `'${$json.published_at}'` : 'NULL' }},\n  {{ $json.author ? `'${$json.author.replace(/'/g, \"''\")}'` : 'NULL' }},\n  {{ $json.image_url ? `'${$json.image_url}'` : 'NULL' }}\n)\nON CONFLICT (url) DO NOTHING\nRETURNING id;",
+        "options": {}
+      },
+      "id": "node-insert",
+      "name": "Zapisz artykuł do bazy",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1120, 300],
+      "continueOnFail": true,
+      "credentials": {
+        "postgres": { "id": "polinews-postgres-credential", "name": "PoliNews PostgreSQL" }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "node-noop",
+      "name": "Koniec",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1340, 300]
+    }
+  ],
+  "connections": {
+    "Trigger co 30 min":               { "main": [[{ "node": "Załaduj listę źródeł",              "type": "main", "index": 0 }]] },
+    "Załaduj listę źródeł":            { "main": [[{ "node": "Pobierz RSS",                        "type": "main", "index": 0 }]] },
+    "Pobierz RSS":                     { "main": [[{ "node": "Parsuj XML i wyciągnij artykuły",   "type": "main", "index": 0 }]] },
+    "Parsuj XML i wyciągnij artykuły": { "main": [[{ "node": "Zapisz artykuł do bazy",            "type": "main", "index": 0 }]] },
+    "Zapisz artykuł do bazy":          { "main": [[{ "node": "Koniec",                             "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

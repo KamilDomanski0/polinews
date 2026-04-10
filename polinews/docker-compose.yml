@@ -1,0 +1,85 @@
+services:
+  # ============================================================
+  # PostgreSQL - baza danych
+  # ============================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: polinews-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-polinews}
+      POSTGRES_USER: ${POSTGRES_USER:-polinews}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-polinews}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - polinews-net
+
+  # ============================================================
+  # n8n - workflow automation
+  # ============================================================
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: polinews-n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=${N8N_USER:-admin}
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_PASSWORD:-admin123}
+      - N8N_HOST=0.0.0.0
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:5678/
+      - GENERIC_TIMEZONE=Europe/Warsaw
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=false
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=${POSTGRES_DB:-polinews}
+      - DB_POSTGRESDB_USER=${POSTGRES_USER:-polinews}
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD:-changeme}
+      - DB_POSTGRESDB_SCHEMA=n8n
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - polinews-net
+
+  # ============================================================
+  # FastAPI Web Application
+  # ============================================================
+  webapp:
+    build:
+      context: ./webapp
+      dockerfile: Dockerfile
+    container_name: polinews-webapp
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-polinews}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-polinews}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - polinews-net
+
+volumes:
+  postgres_data:
+  n8n_data:
+
+networks:
+  polinews-net:
+    driver: bridge

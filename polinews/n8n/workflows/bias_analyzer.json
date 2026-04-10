@@ -1,0 +1,347 @@
+{
+  "id": "polinews-bias-analyzer",
+  "active": false,
+  "name": "PoliNews - AI Bias Analyzer",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "node-trigger",
+      "name": "Trigger co 15 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT a.id, a.title, a.description, s.name AS source_name, s.political_bias AS source_bias\nFROM articles a\nJOIN sources s ON a.source_id = s.id\nWHERE a.is_analyzed = FALSE\nORDER BY a.fetched_at ASC\nLIMIT 10;",
+        "options": {}
+      },
+      "id": "node-fetch",
+      "name": "Pobierz nieprzetworzone artykuly",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "polinews-postgres-credential",
+          "name": "PoliNews PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.id !== undefined && $json.id !== null ? String($json.id) : '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-check",
+      "name": "Czy sa artykuly?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 1,
+        "unit": "seconds"
+      },
+      "id": "node-wait",
+      "name": "Czekaj 1s (rate limit)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        200
+      ],
+      "webhookId": "wait-rate-limit"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.ANTHROPIC_API_KEY }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-haiku-4-5-20251001\",\n  \"max_tokens\": 600,\n  \"system\": \"Jestes ekspertem od analizy mediow i stronniczosci politycznej. Przeanalizuj podany artykul z polskiego medium i zwroc wynik WYLACZNIE jako poprawny JSON bez zadnego dodatkowego tekstu.\\n\\nZwroc obiekt JSON z dokladnie tymi polami:\\n{\\n  \\\"political_score\\\": liczba od -5 (skrajna lewica) do +5 (skrajna prawica),\\n  \\\"emotional_score\\\": liczba od 0 do 1,\\n  \\\"manipulation_score\\\": liczba od 0 do 1,\\n  \\\"objectivity_score\\\": liczba od 0 do 1,\\n  \\\"sentiment\\\": \\\"positive\\\" lub \\\"negative\\\" lub \\\"neutral\\\",\\n  \\\"detected_techniques\\\": [\\\"lista technik\\\"],\\n  \\\"emotional_words\\\": [\\\"lista slow\\\"],\\n  \\\"ai_explanation\\\": \\\"jedno zdanie uzasadnienia po polsku\\\"\\n}\\n\\nMozliwe techniki: loaded_language, appeal_to_fear, appeal_to_emotion, false_dichotomy, cherry_picking, ad_hominem, bandwagon, straw_man, whataboutism, dog_whistle\\n\\nAnalizuj wylacznie tresc tekstu. Zwroc tylko JSON.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"Przeanalizuj artykul ze zrodla: {{ $json.source_name }}\\\\n\\\\nTytul: {{ $json.title }}\\\\n\\\\nTresc: {{ $json.description || 'brak opisu' }}\"\n  }]\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "node-claude",
+      "name": "Analiza bias (Claude Haiku)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        200
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parsuj odpowiedz z Anthropic API\nconst articleId = $('Pobierz nieprzetworzone artykuly').first().json.id;\nconst response = $input.first().json;\n\nif (response.error || !response.content) {\n  const errorMessage = response.error?.message || response.message || 'Unknown Anthropic API error';\n  console.log('Blad API Claude:', JSON.stringify(response));\n  return [{ json: { article_id: articleId, error: true, error_message: errorMessage } }];\n}\n\nconst text = response.content[0]?.text || '';\nconst tokensUsed = (response.usage?.input_tokens || 0) + (response.usage?.output_tokens || 0);\nlet jsonStr = text;\nconst mdMatch = text.match(/```(?:json)?\\s*([\\s\\S]*?)```/);\nif (mdMatch) jsonStr = mdMatch[1];\n\nlet analysis;\ntry {\n  analysis = JSON.parse(jsonStr.trim());\n} catch (e) {\n  console.log('Blad parsowania JSON:', text);\n  return [{ json: { article_id: articleId, error: true, error_message: 'Invalid JSON returned by Anthropic' } }];\n}\n\nconst clamp = (v, min, max) => Math.min(Math.max(parseFloat(v) || 0, min), max);\n\nreturn [{ json: {\n  article_id: articleId,\n  political_score: clamp(analysis.political_score, -5, 5),\n  emotional_score: clamp(analysis.emotional_score, 0, 1),\n  manipulation_score: clamp(analysis.manipulation_score, 0, 1),\n  objectivity_score: clamp(analysis.objectivity_score, 0, 1),\n  sentiment: ['positive', 'negative', 'neutral'].includes(analysis.sentiment) ? analysis.sentiment : 'neutral',\n  detected_techniques: JSON.stringify(Array.isArray(analysis.detected_techniques) ? analysis.detected_techniques.slice(0, 10) : []),\n  emotional_words: JSON.stringify(Array.isArray(analysis.emotional_words) ? analysis.emotional_words.slice(0, 20) : []),\n  ai_explanation: (analysis.ai_explanation || '').slice(0, 500).replace(/'/g, \"''\"),\n  tokens_used: tokensUsed,\n  error: false,\n  error_message: ''\n}}];"
+      },
+      "id": "node-parse-response",
+      "name": "Parsuj odpowiedz AI",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.error }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "false"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-error-check",
+      "name": "Czy sukces?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO bias_analysis (article_id, political_score, emotional_score, manipulation_score, objectivity_score, detected_techniques, emotional_words, sentiment, ai_explanation, tokens_used)\nVALUES (\n  {{ $json.article_id }},\n  {{ $json.political_score }},\n  {{ $json.emotional_score }},\n  {{ $json.manipulation_score }},\n  {{ $json.objectivity_score }},\n  '{{ $json.detected_techniques }}'::jsonb,\n  '{{ $json.emotional_words }}'::jsonb,\n  '{{ $json.sentiment }}',\n  '{{ $json.ai_explanation }}',\n  {{ $json.tokens_used }}\n)\nON CONFLICT (article_id) DO UPDATE SET\n  political_score = EXCLUDED.political_score,\n  emotional_score = EXCLUDED.emotional_score,\n  manipulation_score = EXCLUDED.manipulation_score,\n  objectivity_score = EXCLUDED.objectivity_score,\n  detected_techniques = EXCLUDED.detected_techniques,\n  emotional_words = EXCLUDED.emotional_words,\n  sentiment = EXCLUDED.sentiment,\n  ai_explanation = EXCLUDED.ai_explanation,\n  tokens_used = EXCLUDED.tokens_used,\n  analyzed_at = NOW();",
+        "options": {}
+      },
+      "id": "node-save-analysis",
+      "name": "Zapisz analize do bazy",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1780,
+        120
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "polinews-postgres-credential",
+          "name": "PoliNews PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE articles SET is_analyzed = TRUE WHERE id = {{ $('Parsuj odpowiedz AI').first().json.article_id }};",
+        "options": {}
+      },
+      "id": "node-mark-analyzed",
+      "name": "Oznacz artykul jako przeanalizowany",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2000,
+        120
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "polinews-postgres-credential",
+          "name": "PoliNews PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const row = $('Parsuj odpowiedz AI').first().json;\nconst articleId = row.article_id;\nconst message = row.error_message || 'Unknown error';\nconsole.log(`Analiza artykulu #${articleId} zakonczona bledem: ${message}`);\nreturn [{ json: { article_id: articleId, error: true, error_message: message } }];"
+      },
+      "id": "node-log-error",
+      "name": "Loguj blad analizy",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        320
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "node-no-articles",
+      "name": "Brak artykulow do analizy",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Trigger co 15 min": {
+      "main": [
+        [
+          {
+            "node": "Pobierz nieprzetworzone artykuly",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobierz nieprzetworzone artykuly": {
+      "main": [
+        [
+          {
+            "node": "Czy sa artykuly?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czy sa artykuly?": {
+      "main": [
+        [
+          {
+            "node": "Czekaj 1s (rate limit)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Brak artykulow do analizy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czekaj 1s (rate limit)": {
+      "main": [
+        [
+          {
+            "node": "Analiza bias (Claude Haiku)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analiza bias (Claude Haiku)": {
+      "main": [
+        [
+          {
+            "node": "Parsuj odpowiedz AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parsuj odpowiedz AI": {
+      "main": [
+        [
+          {
+            "node": "Czy sukces?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czy sukces?": {
+      "main": [
+        [
+          {
+            "node": "Zapisz analize do bazy",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loguj blad analizy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zapisz analize do bazy": {
+      "main": [
+        [
+          {
+            "node": "Oznacz artykul jako przeanalizowany",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
